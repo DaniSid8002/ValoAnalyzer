@@ -7,6 +7,7 @@ Reads config from `.env`, pulls your matchlist (cached), then prints:
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 from datetime import datetime
@@ -17,6 +18,7 @@ from src import api, analyze
 
 
 MATCHLIST_SIZE = 10
+COMPETITIVE_QUEUE_ID = "competitive"
 
 
 def _require_env(name: str) -> str:
@@ -77,7 +79,18 @@ def print_by_map(records: list[dict]) -> None:
         )
 
 
-def main() -> int:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Valorant performance analyzer")
+    parser.add_argument(
+        "--all-modes",
+        action="store_true",
+        help="Include Deathmatch, TDM, Custom, etc. Default is Competitive only.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
     load_dotenv()
 
     name = _require_env("RIOT_NAME")
@@ -100,11 +113,21 @@ def main() -> int:
         print(f"ERROR: {exc}")
         return 1
 
-    records = [r for r in (analyze.extract_my_stats(m, puuid) for m in matches) if r]
-    records.sort(key=lambda r: r.get("started_at") or "", reverse=True)
+    all_records = [r for r in (analyze.extract_my_stats(m, puuid) for m in matches) if r]
+    all_records.sort(key=lambda r: r.get("started_at") or "", reverse=True)
+
+    if args.all_modes:
+        records = all_records
+        mode_label = "all modes"
+    else:
+        records = [r for r in all_records if r.get("mode_id") == COMPETITIVE_QUEUE_ID]
+        mode_label = "Competitive only"
+        dropped = len(all_records) - len(records)
+        if dropped:
+            print(f"(filtered out {dropped} non-Competitive match(es); use --all-modes to include them)")
 
     if not records:
-        print("No matches found for this account in the current matchlist.")
+        print(f"No matches found for this account ({mode_label}).")
         return 0
 
     print_last_n(records, 5)

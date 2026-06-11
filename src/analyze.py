@@ -19,6 +19,14 @@ def _safe_name(node: Any, fallback: str = "Unknown") -> str:
     return fallback
 
 
+def _safe_id(node: Any, fallback: str = "") -> str:
+    if isinstance(node, dict):
+        return (node.get("id") or "").lower() or fallback
+    if isinstance(node, str):
+        return node.lower()
+    return fallback
+
+
 def extract_my_stats(match: dict[str, Any], puuid: str) -> dict[str, Any] | None:
     """Return a flat record for the given puuid, or None if not in this match."""
     metadata = match.get("metadata") or {}
@@ -45,6 +53,7 @@ def extract_my_stats(match: dict[str, Any], puuid: str) -> dict[str, Any] | None
         "match_id": metadata.get("match_id"),
         "map": _safe_name(metadata.get("map"), "Unknown Map"),
         "mode": _safe_name(metadata.get("queue"), "Unknown Mode"),
+        "mode_id": _safe_id(metadata.get("queue")),
         "agent": _safe_name(me.get("agent"), "Unknown Agent"),
         "kills": kills,
         "deaths": deaths,
