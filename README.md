@@ -1,15 +1,16 @@
 # Valorant Performance Analyzer
 
-A tiny Python tool that pulls your recent Valorant matches from the
+A Python tool that pulls your recent Valorant matches from the
 [HenrikDev API](https://docs.henrikdev.xyz/valorant.html), caches them
-locally, and prints two views of your play:
+locally, and gives you two ways to explore your performance:
 
-- **Milestone 1** — your last 5 matches (map, agent, K/D/A, result)
-- **Milestone 2** — win rate and average K/D grouped by map across your
-  cached history
+- A **CLI** (`python -m src.main`) — quick tables in the terminal.
+- A **Streamlit web app** (`streamlit run app.py`) — interactive dashboard
+  with filters, plotly charts, trends, an hour-of-day heatmap, and a
+  kill/death location overlay on each map's minimap.
 
-The cache builds up over time, so each run preserves matches the API may have
-already rolled off. Past matches never change, so they're cached forever.
+Past matches never change, so the cache fills up over time and lets your
+history grow beyond what the API exposes.
 
 ## 1. Get a free API key
 
@@ -45,11 +46,34 @@ Open `.env` and fill in:
 
 ## 3. Run
 
+### Web app (recommended)
+
 ```powershell
-python -m src.main
+.\.venv\Scripts\streamlit.exe run app.py
 ```
 
-You'll see something like:
+A browser tab opens to <http://localhost:8501> with:
+
+- **Headline metrics:** games, win %, K/D, avg ACS, avg ADR, headshot %, first bloods
+- **Overview tab:** filterable recent matches table
+- **Maps tab:** interactive win % + K/D bars per map, with a gradient-colored summary table
+- **Agents tab:** same breakdown per agent, plus a per-role view (Duelist / Sentinel / Initiator / Controller)
+- **Trends tab:** rolling and cumulative win % over time, K/D timeline colored by W/L, current and longest streaks
+- **When You Play tab:** two day×hour heatmaps — one showing volume, one showing win %
+- **Kill Map tab:** kills (green) and deaths (red) plotted over the actual minimap of any map you've played
+
+Sidebar has a **Refresh data** button (clears cache and re-fetches) and filters for mode / map / agent.
+
+### CLI (terminal)
+
+```powershell
+python -m src.main             # competitive only (default)
+python -m src.main --all-modes # include DM / TDM / Custom
+python -m src.main --chart     # also save output/winrate_by_map.png
+python -m src.main --help      # all flags
+```
+
+Sample CLI output:
 
 ```text
 === Last 5 matches ===
@@ -59,7 +83,7 @@ Date        Map          Agent      K/D/A      Result
 2026-06-09  Bind         Sage       8/12/9     LOSS (9-13)
 ...
 
-=== By map (across 10 cached matches) ===
+=== By map (across 30 cached matches) ===
 Map           Games    Win%   Avg K/D
 -------------------------------------
 Ascent            7   57.1%      1.23
@@ -75,34 +99,40 @@ data flow is good — same habit you'd use for any external API.
 
 ## Caching & rate limits
 
-- Matchlist responses cache for **10 minutes** so re-runs don't hammer the API.
-- Account lookups cache for **24 hours**.
-- Match-detail responses (used by stretch goals) cache **forever**.
+- **Matchlist** responses cache for 10 minutes (3 paginated calls of 10 = up to 30 matches).
+- **Account** lookups cache for 24 hours.
+- **Match-detail** responses cache forever (past matches don't change).
+- **Map metadata** (minimap images + transforms from valorant-api.com) caches forever.
+- The Streamlit app also has its own in-memory cache; the sidebar's **Refresh data** button clears both.
 - If you hit HTTP 429, wait a minute. Don't loop on the API.
 
-The cache lives in `cache/` (gitignored). Delete files in there to force a
-fresh fetch.
+The cache lives in `cache/` (gitignored). Delete files in there to force a fresh fetch.
 
 ## Project layout
 
 ```
 valorant-analyzer/
 ├── .env.example         # template — copy to .env and fill in
-├── .gitignore           # blocks .env and cache/ from git
+├── .gitignore           # blocks .env, cache/, output/ from git
 ├── requirements.txt
 ├── README.md
+├── app.py               # Streamlit web app
 ├── cache/               # auto-created; cached JSON responses
+├── output/              # auto-created; PNG charts from --chart
 └── src/
-    ├── api.py           # HenrikDev client + on-disk cache
-    ├── analyze.py       # parsing + by-map aggregation
+    ├── api.py           # HenrikDev + valorant-api clients with on-disk cache
+    ├── analyze.py       # parsing + aggregation + kill-event extraction
+    ├── chart.py         # matplotlib renderer (CLI --chart)
     └── main.py          # CLI entry point
 ```
 
-## What's next (the remaining milestones)
+## Possible next steps
 
-3. Add a breakdown by **agent** or **time of day** — `extract_my_stats`
-   already returns `agent` and `started_at`, so this is a small addition to
-   `analyze.py` and `main.py`.
-4. Plot one chart with `matplotlib` (bar chart of win % by map is plenty).
-5. **Stretch:** kill/death heatmap drawn over a map image, using the
-   coordinates available from `api.get_match_detail`.
+- **Pull more history with stored matches.** HenrikDev exposes a "stored matches"
+  endpoint that goes further back than your live matchlist.
+- **Agent ability cast stats.** The match payload includes ability cast counts —
+  could surface ult economy by agent.
+- **Per-side performance (Attack vs Defense).** The rounds payload has plant info
+  that lets you derive which side you were on each round.
+- **Push to GitHub + GitHub Pages / Streamlit Cloud** so the dashboard lives
+  somewhere you can show off (just remember: API key in repo Secrets, never in code).
