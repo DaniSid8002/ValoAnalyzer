@@ -11,6 +11,7 @@ import argparse
 import os
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -19,6 +20,8 @@ from src import api, analyze
 
 MATCHLIST_SIZE = 10
 COMPETITIVE_QUEUE_ID = "competitive"
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
+CHART_PATH = OUTPUT_DIR / "winrate_by_map.png"
 
 
 def _require_env(name: str) -> str:
@@ -105,6 +108,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Include Deathmatch, TDM, Custom, etc. Default is Competitive only.",
     )
+    parser.add_argument(
+        "--chart",
+        action="store_true",
+        help=f"Also save a bar chart of win%% by map to {CHART_PATH}.",
+    )
     return parser.parse_args(argv)
 
 
@@ -152,6 +160,12 @@ def main(argv: list[str] | None = None) -> int:
     print_last_n(records, 5)
     print_by_map(records)
     print_by_agent(records)
+
+    if args.chart:
+        from src import chart
+        rows = analyze.by_map(records)
+        saved = chart.winrate_by_map(rows, CHART_PATH)
+        print(f"\nSaved chart -> {saved}")
 
     print(
         "\nTip: verify a couple of these against your tracker.gg profile or the "
