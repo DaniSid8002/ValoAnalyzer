@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 from dotenv import load_dotenv
 
@@ -125,6 +127,129 @@ def render_headline_metrics(df: pd.DataFrame) -> None:
     cols[5].metric("Headshot %", f"{avg_hs:.1f}%", f"{total_fb} first bloods")
 
 
+def aggregate(df: pd.DataFrame, group_col: str) -> pd.DataFrame:
+    """Group the records and compute the standard stat set used by tabs."""
+    if df.empty:
+        return pd.DataFrame()
+    grouped = df.groupby(group_col, dropna=False).agg(
+        games=("won", "size"),
+        wins=("won", "sum"),
+        kills=("kills", "sum"),
+        deaths=("deaths", "sum"),
+        assists=("assists", "sum"),
+        avg_acs=("acs", "mean"),
+        avg_adr=("adr", "mean"),
+        avg_hs=("hs_pct", "mean"),
+        first_bloods=("first_bloods", "sum"),
+    )
+    grouped["win_pct"] = grouped["wins"] / grouped["games"] * 100
+    grouped["kd"] = grouped["kills"] / grouped["deaths"].clip(lower=1)
+    grouped["kda"] = (grouped["kills"] + grouped["assists"]) / grouped["deaths"].clip(lower=1)
+    return grouped.reset_index()
+
+
+def _bar_with_n_labels(
+    df: pd.DataFrame,
+    label_col: str,
+    value_col: str,
+    title: str,
+    yaxis_title: str,
+    y_suffix: str = "",
+    reference_y: float | None = None,
+) -> go.Figure:
+    """Bar chart sorted by value, with games-count annotations on top of each bar."""
+    sorted_df = df.sort_values(value_col, ascending=False)
+    fig = px.bar(
+        sorted_df,
+        x=label_col,
+        y=value_col,
+        title=title,
+        text=sorted_df["games"].map(lambda g: f"n={int(g)}"),
+        hover_data={
+            "games": True,
+            "wins": True,
+            "kd": ":.2f",
+            "avg_acs": ":.0f",
+            "avg_hs": ":.1f",
+            value_col: ":.2f",
+        },
+    )
+    fig.update_traces(textposition="outside", cliponaxis=False)
+    fig.update_layout(
+        yaxis_title=yaxis_title,
+        xaxis_title=None,
+        showlegend=False,
+        margin=dict(t=60, b=40, l=20, r=20),
+        height=380,
+    )
+    if y_suffix:
+        fig.update_yaxes(ticksuffix=y_suffix)
+    if reference_y is not None:
+        fig.add_hline(
+            y=reference_y, line_dash="dash", line_width=1, opacity=0.4,
+            annotation_text=f"{reference_y}{y_suffix}", annotation_position="right",
+        )
+    return fig
+
+
+def render_breakdown_tab(df: pd.DataFrame, group_col: str, label: str) -> None:
+    if df.empty:
+        st.info("Nothing to show with the current filters.")
+        return
+
+    agg = aggregate(df, group_col)
+    if agg.empty:
+        st.info("Nothing to show.")
+        return
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.plotly_chart(
+            _bar_with_n_labels(
+                agg, group_col, "win_pct",
+                title=f"Win % by {label.lower()}",
+                yaxis_title="Win %", y_suffix="%", reference_y=50,
+            ),
+            use_container_width=True,
+        )
+    with col2:
+        st.plotly_chart(
+            _bar_with_n_labels(
+                agg, group_col, "kd",
+                title=f"K/D by {label.lower()}",
+                yaxis_title="K/D", reference_y=1.0,
+            ),
+            use_container_width=True,
+        )
+
+    view = agg.rename(columns={
+        group_col: label,
+        "games": "Games", "wins": "Wins",
+        "win_pct": "Win %", "kd": "K/D", "kda": "KDA",
+        "avg_acs": "Avg ACS", "avg_adr": "Avg ADR", "avg_hs": "HS %",
+        "first_bloods": "First Bloods",
+    })[
+        [label, "Games", "Wins", "Win %", "K/D", "KDA", "Avg ACS", "Avg ADR", "HS %", "First Bloods"]
+    ]
+    st.dataframe(
+        view.style.format({
+            "Win %": "{:.1f}%", "K/D": "{:.2f}", "KDA": "{:.2f}",
+            "Avg ACS": "{:.0f}", "Avg ADR": "{:.0f}", "HS %": "{:.1f}%",
+        }).background_gradient(subset=["Win %"], cmap="RdYlGn", vmin=0, vmax=100),
+        hide_index=True, use_container_width=True,
+    )
+
+
+def render_agents_tab(df: pd.DataFrame) -> None:
+    if df.empty:
+        st.info("Nothing to show with the current filters.")
+        return
+    render_breakdown_tab(df, "agent", "Agent")
+    st.divider()
+    st.subheader("By role")
+    render_breakdown_tab(df, "agent_role", "Role")
+
+
 def render_recent_matches(df: pd.DataFrame) -> None:
     st.subheader("Recent matches")
     if df.empty:
@@ -195,9 +320,13 @@ def main() -> None:
     with tab_overview:
         render_recent_matches(filtered)
 
+    with tab_maps:
+        render_breakdown_tab(filtered, "map", "Map")
+
+    with tab_agents:
+        render_agents_tab(filtered)
+
     for placeholder, label in [
-        (tab_maps, "Maps"),
-        (tab_agents, "Agents"),
         (tab_trends, "Trends"),
         (tab_when, "When You Play"),
         (tab_killmap, "Kill Map"),
