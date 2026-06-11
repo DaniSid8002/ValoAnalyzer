@@ -250,6 +250,180 @@ def render_agents_tab(df: pd.DataFrame) -> None:
     render_breakdown_tab(df, "agent_role", "Role")
 
 
+def render_trends_tab(df: pd.DataFrame) -> None:
+    if df.empty or "started_at" not in df.columns:
+        st.info("Need at least a few matches with timestamps to show trends.")
+        return
+
+    chrono = df.sort_values("started_at").reset_index(drop=True).copy()
+    if chrono.empty:
+        st.info("No matches.")
+        return
+
+    chrono["match_n"] = range(1, len(chrono) + 1)
+    chrono["cumulative_win_pct"] = chrono["won"].expanding().mean() * 100
+    window = min(5, max(2, len(chrono) // 3))
+    chrono["rolling_win_pct"] = chrono["won"].rolling(window, min_periods=1).mean() * 100
+    chrono["rolling_kd"] = chrono["kd"].rolling(window, min_periods=1).mean()
+    chrono["rolling_acs"] = chrono["acs"].rolling(window, min_periods=1).mean()
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        fig = go.Figure()
+        fig.add_scatter(
+            x=chrono["started_at"], y=chrono["rolling_win_pct"],
+            mode="lines+markers", name=f"Rolling {window}-game win %",
+            line=dict(width=3),
+        )
+        fig.add_scatter(
+            x=chrono["started_at"], y=chrono["cumulative_win_pct"],
+            mode="lines", name="Cumulative win %",
+            line=dict(width=1, dash="dot"), opacity=0.6,
+        )
+        fig.add_hline(y=50, line_dash="dash", line_width=1, opacity=0.4)
+        fig.update_layout(
+            title=f"Win % over time (rolling {window})",
+            yaxis_title="Win %", xaxis_title=None,
+            yaxis=dict(range=[0, 105], ticksuffix="%"),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            margin=dict(t=70, b=40, l=20, r=20), height=380,
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        fig = go.Figure()
+        fig.add_scatter(
+            x=chrono["started_at"], y=chrono["kd"],
+            mode="markers", name="Per-match K/D",
+            marker=dict(
+                size=8,
+                color=chrono["won"].map({True: "#2ecc71", False: "#e74c3c"}),
+                line=dict(width=0.5, color="white"),
+            ),
+        )
+        fig.add_scatter(
+            x=chrono["started_at"], y=chrono["rolling_kd"],
+            mode="lines", name=f"Rolling {window}-game K/D",
+            line=dict(width=3),
+        )
+        fig.add_hline(y=1.0, line_dash="dash", line_width=1, opacity=0.4)
+        fig.update_layout(
+            title="K/D over time (green=win, red=loss)",
+            yaxis_title="K/D", xaxis_title=None,
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            margin=dict(t=70, b=40, l=20, r=20), height=380,
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+    streaks = _compute_streaks(chrono["won"].tolist())
+    cur_streak, longest_win, longest_loss = streaks
+    cur_label = "win" if (chrono["won"].iloc[-1] and cur_streak > 0) else "loss"
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Current streak", f"{abs(cur_streak)} {cur_label}{'s' if abs(cur_streak)!=1 else ''}")
+    c2.metric("Longest win streak", longest_win)
+    c3.metric("Longest loss streak", longest_loss)
+
+
+def _compute_streaks(wins: list[bool]) -> tuple[int, int, int]:
+    """Returns (current_streak_signed, longest_win, longest_loss).
+
+    current is positive for wins, negative for losses.
+    """
+    if not wins:
+        return 0, 0, 0
+    longest_win = longest_loss = run = 0
+    last = None
+    for w in wins:
+        if w == last:
+            run += 1
+        else:
+            run = 1
+            last = w
+        if w and run > longest_win:
+            longest_win = run
+        if not w and run > longest_loss:
+            longest_loss = run
+    current = run if wins[-1] else -run
+    return current, longest_win, longest_loss
+
+
+def render_when_tab(df: pd.DataFrame) -> None:
+    if df.empty or "started_at" not in df.columns:
+        st.info("Need timestamped matches to compute play-time patterns.")
+        return
+
+    local = df.copy()
+    local["started_local"] = local["started_at"].dt.tz_convert("America/New_York")
+    local["weekday"] = local["started_local"].dt.day_name()
+    local["hour"] = local["started_local"].dt.hour
+
+    weekday_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+    pivot = (
+        local.groupby(["weekday", "hour"])
+        .agg(games=("won", "size"), wins=("won", "sum"))
+        .reset_index()
+    )
+    pivot["win_pct"] = pivot["wins"] / pivot["games"] * 100
+
+    all_hours = list(range(24))
+    grid = pd.DataFrame(
+        [(d, h) for d in weekday_order for h in all_hours],
+        columns=["weekday", "hour"],
+    ).merge(pivot, on=["weekday", "hour"], how="left")
+
+    games_matrix = grid.pivot(index="weekday", columns="hour", values="games").reindex(weekday_order)
+    win_matrix = grid.pivot(index="weekday", columns="hour", values="win_pct").reindex(weekday_order)
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        fig = go.Figure(
+            data=go.Heatmap(
+                z=games_matrix.values,
+                x=games_matrix.columns,
+                y=games_matrix.index,
+                colorscale="Blues",
+                colorbar=dict(title="Games"),
+                hovertemplate="%{y}, %{x}:00<br>Games: %{z}<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            title="When you play",
+            xaxis_title="Hour of day (local)",
+            yaxis_title=None,
+            xaxis=dict(dtick=2),
+            margin=dict(t=50, b=40, l=20, r=20), height=380,
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        fig = go.Figure(
+            data=go.Heatmap(
+                z=win_matrix.values,
+                x=win_matrix.columns,
+                y=win_matrix.index,
+                colorscale="RdYlGn",
+                zmin=0, zmax=100,
+                colorbar=dict(title="Win %", ticksuffix="%"),
+                hovertemplate="%{y}, %{x}:00<br>Win %: %{z:.0f}%<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            title="Win % by day/hour",
+            xaxis_title="Hour of day (local)",
+            yaxis_title=None,
+            xaxis=dict(dtick=2),
+            margin=dict(t=50, b=40, l=20, r=20), height=380,
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+    st.caption(
+        "Empty cells = no games played at that hour. With more matches the pattern sharpens."
+    )
+
+
 def render_recent_matches(df: pd.DataFrame) -> None:
     st.subheader("Recent matches")
     if df.empty:
@@ -326,13 +500,14 @@ def main() -> None:
     with tab_agents:
         render_agents_tab(filtered)
 
-    for placeholder, label in [
-        (tab_trends, "Trends"),
-        (tab_when, "When You Play"),
-        (tab_killmap, "Kill Map"),
-    ]:
-        with placeholder:
-            st.info(f"{label} tab coming in the next commit.")
+    with tab_trends:
+        render_trends_tab(filtered)
+
+    with tab_when:
+        render_when_tab(filtered)
+
+    with tab_killmap:
+        st.info("Kill Map tab coming in the next commit.")
 
     st.caption(
         f"Loaded {len(df)} matches total · {len(filtered)} after filters · "
