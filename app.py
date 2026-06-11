@@ -32,21 +32,36 @@ CACHE_DIR = Path(__file__).resolve().parent / "cache"
 @st.cache_data(show_spinner="Fetching your matches…", ttl=600)
 def load_records(
     name: str, tag: str, region: str, platform: str, total: int
-) -> pd.DataFrame:
-    """Fetch + flatten matches into a DataFrame. Cached for 10 minutes."""
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Fetch + flatten matches. Returns (records_df, kill_events_df).
+
+    Cached for 10 minutes. Both DataFrames come from the same matchlist call.
+    """
     account = api.get_account(name, tag)
     puuid = account.get("puuid")
     if not puuid:
         raise RuntimeError("Account lookup returned no puuid.")
     matches = api.get_matchlist_paginated(region, platform, name, tag, total=total)
-    records = [
-        r for r in (analyze.extract_my_stats(m, puuid) for m in matches) if r
-    ]
+
+    records = [r for r in (analyze.extract_my_stats(m, puuid) for m in matches) if r]
     df = pd.DataFrame(records)
     if not df.empty:
         df["started_at"] = pd.to_datetime(df["started_at"], errors="coerce", utc=True)
         df = df.sort_values("started_at", ascending=False).reset_index(drop=True)
-    return df
+
+    events: list[dict] = []
+    for m in matches:
+        events.extend(analyze.extract_kill_events(m, puuid))
+    events_df = pd.DataFrame(events)
+    return df, events_df
+
+
+@st.cache_data(ttl=24 * 3600)
+def load_map_metadata() -> dict:
+    try:
+        return api.get_maps_metadata()
+    except api.ApiError:
+        return {}
 
 
 def clear_caches() -> None:
@@ -424,6 +439,136 @@ def render_when_tab(df: pd.DataFrame) -> None:
     )
 
 
+def _project_to_minimap(
+    x: float, y: float, meta: dict
+) -> tuple[float, float]:
+    """Apply the standard community formula to convert game coords -> [0,1]."""
+    norm_x = y * meta["xMultiplier"] + meta["xScalarToAdd"]
+    norm_y = x * meta["yMultiplier"] + meta["yScalarToAdd"]
+    return norm_x, norm_y
+
+
+def render_killmap_tab(
+    events_df: pd.DataFrame, records_df: pd.DataFrame, maps_meta: dict
+) -> None:
+    if events_df.empty:
+        st.info("No kill events found. Play some matches to populate this view.")
+        return
+    if not maps_meta:
+        st.warning("Couldn't load map metadata from valorant-api.com — overlay unavailable.")
+        return
+
+    allowed_match_ids = (
+        set(records_df["match_id"].dropna()) if not records_df.empty else None
+    )
+    events = events_df.copy()
+    if allowed_match_ids is not None:
+        events = events[events["match_id"].isin(allowed_match_ids)]
+    if events.empty:
+        st.info("No kill events match the current filters.")
+        return
+
+    available_maps = sorted(
+        m for m in events["map"].unique() if m in maps_meta
+    )
+    if not available_maps:
+        st.warning("No overlap between your matches and the map metadata.")
+        return
+
+    counts = events.groupby("map").size().to_dict()
+    options = [f"{m}  ({counts.get(m, 0)} events)" for m in available_maps]
+    pick_idx = st.selectbox(
+        "Map", range(len(options)), format_func=lambda i: options[i]
+    )
+    chosen_map = available_maps[pick_idx]
+
+    col_a, col_b = st.columns([2, 1])
+    with col_b:
+        show_kills = st.checkbox("Show kills (green)", value=True)
+        show_deaths = st.checkbox("Show deaths (red)", value=True)
+
+    meta = maps_meta[chosen_map]
+    df_map = events[events["map"] == chosen_map].copy()
+    df_map[["nx", "ny"]] = df_map.apply(
+        lambda r: pd.Series(_project_to_minimap(r["x"], r["y"], meta)),
+        axis=1,
+    )
+
+    fig = go.Figure()
+    fig.add_layout_image(
+        dict(
+            source=meta["displayIcon"],
+            xref="x", yref="y",
+            x=0, y=1, sizex=1, sizey=1,
+            xanchor="left", yanchor="top",
+            layer="below",
+            sizing="stretch",
+            opacity=0.85,
+        )
+    )
+
+    if show_kills:
+        kills = df_map[df_map["kind"] == "kill"]
+        if not kills.empty:
+            fig.add_scatter(
+                x=kills["nx"], y=kills["ny"],
+                mode="markers",
+                name=f"Kills ({len(kills)})",
+                marker=dict(size=10, color="#2ecc71", line=dict(width=1, color="white"), symbol="circle"),
+                customdata=kills[["weapon", "opponent", "round"]].values,
+                hovertemplate=(
+                    "<b>KILL</b><br>"
+                    "Weapon: %{customdata[0]}<br>"
+                    "Victim: %{customdata[1]}<br>"
+                    "Round: %{customdata[2]}<extra></extra>"
+                ),
+            )
+
+    if show_deaths:
+        deaths = df_map[df_map["kind"] == "death"]
+        if not deaths.empty:
+            fig.add_scatter(
+                x=deaths["nx"], y=deaths["ny"],
+                mode="markers",
+                name=f"Deaths ({len(deaths)})",
+                marker=dict(size=10, color="#e74c3c", line=dict(width=1, color="white"), symbol="x"),
+                customdata=deaths[["weapon", "opponent", "round"]].values,
+                hovertemplate=(
+                    "<b>DEATH</b><br>"
+                    "Weapon: %{customdata[0]}<br>"
+                    "Killer: %{customdata[1]}<br>"
+                    "Round: %{customdata[2]}<extra></extra>"
+                ),
+            )
+
+    fig.update_xaxes(range=[0, 1], visible=False, constrain="domain")
+    fig.update_yaxes(range=[0, 1], visible=False, scaleanchor="x", scaleratio=1)
+    fig.update_layout(
+        title=f"{chosen_map} — kill / death locations",
+        margin=dict(t=50, b=20, l=20, r=20),
+        height=620,
+        plot_bgcolor="black",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+    )
+
+    with col_a:
+        st.plotly_chart(fig, use_container_width=True)
+
+    kills_n = int((df_map["kind"] == "kill").sum())
+    deaths_n = int((df_map["kind"] == "death").sum())
+    top_weapons = (
+        df_map[df_map["kind"] == "kill"]["weapon"].value_counts().head(5)
+        if kills_n else pd.Series(dtype=int)
+    )
+    with col_b:
+        st.metric("Kills on this map", kills_n)
+        st.metric("Deaths on this map", deaths_n)
+        if not top_weapons.empty:
+            st.write("**Top weapons (kills):**")
+            for w, n in top_weapons.items():
+                st.write(f"- {w}: {n}")
+
+
 def render_recent_matches(df: pd.DataFrame) -> None:
     st.subheader("Recent matches")
     if df.empty:
@@ -473,13 +618,15 @@ def main() -> None:
     st.caption(f"`{name}#{tag}` · {region.upper()} / {platform.upper()}")
 
     try:
-        df = load_records(name, tag, region, platform, DEFAULT_MATCHES)
+        df, events_df = load_records(name, tag, region, platform, DEFAULT_MATCHES)
     except api.ApiError as exc:
         st.error(f"HenrikDev API error: {exc}")
         return
     except Exception as exc:  # noqa: BLE001
         st.exception(exc)
         return
+
+    maps_meta = load_map_metadata()
 
     filters = render_sidebar(df, {"name": name, "tag": tag, "region": region, "platform": platform})
     filtered = apply_filters(df, filters)
@@ -507,7 +654,7 @@ def main() -> None:
         render_when_tab(filtered)
 
     with tab_killmap:
-        st.info("Kill Map tab coming in the next commit.")
+        render_killmap_tab(events_df, filtered, maps_meta)
 
     st.caption(
         f"Loaded {len(df)} matches total · {len(filtered)} after filters · "

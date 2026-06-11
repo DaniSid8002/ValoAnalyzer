@@ -17,6 +17,7 @@ from typing import Any
 import requests
 
 BASE_URL = "https://api.henrikdev.xyz"
+VALORANT_API_BASE = "https://valorant-api.com"
 CACHE_DIR = Path(__file__).resolve().parent.parent / "cache"
 
 ACCOUNT_TTL = 24 * 60 * 60
@@ -144,3 +145,39 @@ def get_match_detail(region: str, match_id: str) -> dict[str, Any]:
     path = f"/valorant/v4/match/{region}/{match_id}"
     payload = _get(path, ttl_seconds=MATCH_DETAIL_TTL)
     return payload.get("data", payload)
+
+
+def get_maps_metadata() -> dict[str, dict[str, Any]]:
+    """Fetch static map metadata (minimap URLs, coord transforms) from
+    valorant-api.com. Cached on disk forever - this is static game data.
+
+    Returns a dict keyed by display name (e.g. "Ascent", "Breeze").
+    """
+    cache_file = CACHE_DIR / "valorant_api_maps.json"
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    if cache_file.exists():
+        return json.loads(cache_file.read_text(encoding="utf-8"))
+
+    try:
+        resp = requests.get(f"{VALORANT_API_BASE}/v1/maps", timeout=15)
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        raise ApiError(f"Failed to fetch map metadata: {exc}") from exc
+
+    data = resp.json().get("data", []) or []
+    by_name: dict[str, dict[str, Any]] = {}
+    for m in data:
+        name = m.get("displayName")
+        if not name:
+            continue
+        by_name[name] = {
+            "uuid": m.get("uuid"),
+            "displayName": name,
+            "displayIcon": m.get("displayIcon"),
+            "xMultiplier": m.get("xMultiplier"),
+            "yMultiplier": m.get("yMultiplier"),
+            "xScalarToAdd": m.get("xScalarToAdd"),
+            "yScalarToAdd": m.get("yScalarToAdd"),
+        }
+    cache_file.write_text(json.dumps(by_name, indent=2), encoding="utf-8")
+    return by_name

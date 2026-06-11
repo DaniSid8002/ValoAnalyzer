@@ -139,6 +139,53 @@ def _agent_role(agent: str) -> str:
     return _AGENT_ROLES.get(agent, "Unknown")
 
 
+def extract_kill_events(
+    match: dict[str, Any], puuid: str
+) -> list[dict[str, Any]]:
+    """Pull kill / death events for the given player, with raw game coords.
+
+    Returns a list of {map, match_id, kind, x, y, weapon, opponent, round}.
+    `kind` is 'kill' or 'death'. Skips events with missing coordinates.
+    """
+    map_name = _safe_name((match.get("metadata") or {}).get("map"), "Unknown Map")
+    match_id = (match.get("metadata") or {}).get("match_id")
+    events: list[dict[str, Any]] = []
+
+    for k in match.get("kills") or []:
+        loc = k.get("location") or {}
+        x, y = loc.get("x"), loc.get("y")
+        if x is None or y is None:
+            continue
+        killer = (k.get("killer") or {})
+        victim = (k.get("victim") or {})
+        weapon = _safe_name(k.get("weapon"), "Unknown")
+        round_n = k.get("round")
+
+        if killer.get("puuid") == puuid:
+            events.append({
+                "map": map_name,
+                "match_id": match_id,
+                "kind": "kill",
+                "x": x,
+                "y": y,
+                "weapon": weapon,
+                "opponent": f"{victim.get('name', '?')}#{victim.get('tag', '?')}",
+                "round": round_n,
+            })
+        elif victim.get("puuid") == puuid:
+            events.append({
+                "map": map_name,
+                "match_id": match_id,
+                "kind": "death",
+                "x": x,
+                "y": y,
+                "weapon": weapon,
+                "opponent": f"{killer.get('name', '?')}#{killer.get('tag', '?')}",
+                "round": round_n,
+            })
+    return events
+
+
 def kd(record: dict[str, Any]) -> float:
     """K/D with deaths-of-zero treated as 1 to avoid division blow-ups."""
     return record["kills"] / max(record["deaths"], 1)
