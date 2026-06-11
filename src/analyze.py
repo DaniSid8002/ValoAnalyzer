@@ -32,6 +32,8 @@ def extract_my_stats(match: dict[str, Any], puuid: str) -> dict[str, Any] | None
     metadata = match.get("metadata") or {}
     players = match.get("players") or []
     teams = match.get("teams") or []
+    rounds_list = match.get("rounds") or []
+    kills_list = match.get("kills") or []
 
     me = next((p for p in players if p.get("puuid") == puuid), None)
     if me is None:
@@ -41,13 +43,30 @@ def extract_my_stats(match: dict[str, Any], puuid: str) -> dict[str, Any] | None
     kills = int(stats.get("kills") or 0)
     deaths = int(stats.get("deaths") or 0)
     assists = int(stats.get("assists") or 0)
+    score = int(stats.get("score") or 0)
+    headshots = int(stats.get("headshots") or 0)
+    bodyshots = int(stats.get("bodyshots") or 0)
+    legshots = int(stats.get("legshots") or 0)
+    damage = stats.get("damage") or {}
+    dmg_dealt = int(damage.get("dealt") or 0)
+    dmg_received = int(damage.get("received") or 0)
 
     team_id = me.get("team_id") or me.get("team")
-    my_team = next((t for t in teams if (t.get("team_id") or t.get("team")) == team_id), {})
+    my_team = next(
+        (t for t in teams if (t.get("team_id") or t.get("team")) == team_id), {}
+    )
     rounds = my_team.get("rounds") or {}
     rounds_won = int(rounds.get("won") or 0)
     rounds_lost = int(rounds.get("lost") or 0)
+    total_rounds = rounds_won + rounds_lost
     won = bool(my_team.get("won")) if "won" in my_team else rounds_won > rounds_lost
+
+    total_shots = headshots + bodyshots + legshots
+    hs_pct = (headshots / total_shots * 100) if total_shots else 0.0
+    acs = score / total_rounds if total_rounds else 0.0
+    adr = dmg_dealt / total_rounds if total_rounds else 0.0
+
+    first_bloods = _count_first_bloods(rounds_list, kills_list, puuid)
 
     return {
         "match_id": metadata.get("match_id"),
@@ -55,14 +74,69 @@ def extract_my_stats(match: dict[str, Any], puuid: str) -> dict[str, Any] | None
         "mode": _safe_name(metadata.get("queue"), "Unknown Mode"),
         "mode_id": _safe_id(metadata.get("queue")),
         "agent": _safe_name(me.get("agent"), "Unknown Agent"),
+        "agent_role": _agent_role(_safe_name(me.get("agent"))),
+        "tier": _safe_name(me.get("tier"), "Unranked"),
         "kills": kills,
         "deaths": deaths,
         "assists": assists,
+        "kd": kills / max(deaths, 1),
+        "kda": (kills + assists) / max(deaths, 1),
+        "acs": acs,
+        "adr": adr,
+        "hs_pct": hs_pct,
+        "damage_dealt": dmg_dealt,
+        "damage_received": dmg_received,
+        "damage_delta": dmg_dealt - dmg_received,
+        "first_bloods": first_bloods,
         "rounds_won": rounds_won,
         "rounds_lost": rounds_lost,
+        "total_rounds": total_rounds,
         "won": won,
         "started_at": metadata.get("started_at"),
+        "duration_ms": metadata.get("game_length_in_ms"),
     }
+
+
+def _count_first_bloods(
+    rounds_list: list[dict[str, Any]],
+    kills_list: list[dict[str, Any]],
+    puuid: str,
+) -> int:
+    """How many rounds the player got the very first kill of."""
+    if not kills_list:
+        return 0
+    first_by_round: dict[int, dict[str, Any]] = {}
+    for k in kills_list:
+        rnd = k.get("round")
+        if rnd is None:
+            continue
+        existing = first_by_round.get(rnd)
+        if existing is None or (k.get("time_in_round_in_ms") or 0) < (
+            existing.get("time_in_round_in_ms") or 0
+        ):
+            first_by_round[rnd] = k
+    return sum(
+        1
+        for k in first_by_round.values()
+        if (k.get("killer") or {}).get("puuid") == puuid
+    )
+
+
+_AGENT_ROLES: dict[str, str] = {
+    "Jett": "Duelist", "Phoenix": "Duelist", "Reyna": "Duelist", "Raze": "Duelist",
+    "Yoru": "Duelist", "Neon": "Duelist", "Iso": "Duelist", "Waylay": "Duelist",
+    "Sage": "Sentinel", "Cypher": "Sentinel", "Killjoy": "Sentinel",
+    "Chamber": "Sentinel", "Deadlock": "Sentinel", "Vyse": "Sentinel",
+    "Tejo": "Initiator", "Sova": "Initiator", "Breach": "Initiator",
+    "Skye": "Initiator", "KAY/O": "Initiator", "Fade": "Initiator",
+    "Gekko": "Initiator",
+    "Brimstone": "Controller", "Omen": "Controller", "Viper": "Controller",
+    "Astra": "Controller", "Harbor": "Controller", "Clove": "Controller",
+}
+
+
+def _agent_role(agent: str) -> str:
+    return _AGENT_ROLES.get(agent, "Unknown")
 
 
 def kd(record: dict[str, Any]) -> float:

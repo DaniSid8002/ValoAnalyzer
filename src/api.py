@@ -88,20 +88,55 @@ def get_account(name: str, tag: str) -> dict[str, Any]:
     return payload.get("data", payload)
 
 
+PAGE_SIZE = 10
+
+
 def get_matchlist(
     region: str,
     platform: str,
     name: str,
     tag: str,
-    size: int = 10,
+    size: int = PAGE_SIZE,
 ) -> list[dict[str, Any]]:
-    """Fetch recent matches. Returns the list under `data`."""
+    """Fetch a single page of matches (up to 10 from the v4 API)."""
     path = (
         f"/valorant/v4/matches/{region}/{platform}/{name}/{tag}"
         f"?size={size}"
     )
     payload = _get(path, ttl_seconds=MATCHLIST_TTL)
     return payload.get("data", []) or []
+
+
+def get_matchlist_paginated(
+    region: str,
+    platform: str,
+    name: str,
+    tag: str,
+    total: int = 30,
+) -> list[dict[str, Any]]:
+    """Page through the v4 matchlist (which caps at 10 per call) up to `total`.
+
+    De-dupes by match_id so retries / overlapping windows don't double-count.
+    Stops early if a page is empty (you've hit the end of available history).
+    """
+    matches: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for start in range(0, total, PAGE_SIZE):
+        page_size = min(PAGE_SIZE, total - start)
+        path = (
+            f"/valorant/v4/matches/{region}/{platform}/{name}/{tag}"
+            f"?size={page_size}&start={start}"
+        )
+        payload = _get(path, ttl_seconds=MATCHLIST_TTL)
+        page = payload.get("data", []) or []
+        if not page:
+            break
+        for m in page:
+            mid = (m.get("metadata") or {}).get("match_id")
+            if mid and mid not in seen:
+                seen.add(mid)
+                matches.append(m)
+    return matches
 
 
 def get_match_detail(region: str, match_id: str) -> dict[str, Any]:

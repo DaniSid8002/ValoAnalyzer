@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from src import api, analyze
 
 
-MATCHLIST_SIZE = 10
+MATCHLIST_SIZE = 30
 COMPETITIVE_QUEUE_ID = "competitive"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
 CHART_PATH = OUTPUT_DIR / "winrate_by_map.png"
@@ -135,7 +135,9 @@ def main(argv: list[str] | None = None) -> int:
             print("ERROR: account lookup succeeded but returned no puuid.")
             return 1
 
-        matches = api.get_matchlist(region, platform, name, tag, size=MATCHLIST_SIZE)
+        matches = api.get_matchlist_paginated(
+            region, platform, name, tag, total=MATCHLIST_SIZE
+        )
     except api.ApiError as exc:
         print(f"ERROR: {exc}")
         return 1
