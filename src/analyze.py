@@ -70,12 +70,14 @@ def kd(record: dict[str, Any]) -> float:
     return record["kills"] / max(record["deaths"], 1)
 
 
-def by_map(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Aggregate a list of flat records into one row per map."""
+def _group(
+    records: Iterable[dict[str, Any]], key: str
+) -> list[dict[str, Any]]:
+    """Generic aggregator: returns one row per distinct value of records[key]."""
     buckets: dict[str, dict[str, float]] = {}
     for r in records:
         bucket = buckets.setdefault(
-            r["map"],
+            r[key],
             {"games": 0, "wins": 0, "kills": 0, "deaths": 0},
         )
         bucket["games"] += 1
@@ -84,18 +86,28 @@ def by_map(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         bucket["deaths"] += r["deaths"]
 
     rows = []
-    for map_name, b in buckets.items():
+    for label, b in buckets.items():
         games = int(b["games"])
         wins = int(b["wins"])
         total_deaths = max(int(b["deaths"]), 1)
         rows.append(
             {
-                "map": map_name,
+                key: label,
                 "games": games,
                 "win_pct": (wins / games) * 100,
                 "avg_kd": b["kills"] / total_deaths,
             }
         )
 
-    rows.sort(key=lambda row: (-row["games"], row["map"]))
+    rows.sort(key=lambda row: (-row["games"], row[key]))
     return rows
+
+
+def by_map(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate into one row per map."""
+    return _group(records, "map")
+
+
+def by_agent(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate into one row per agent."""
+    return _group(records, "agent")

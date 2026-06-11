@@ -60,23 +60,42 @@ def print_last_n(records: list[dict], n: int) -> None:
         )
 
 
-def print_by_map(records: list[dict]) -> None:
-    rows = analyze.by_map(records)
-    print(f"\n=== By map (across {len(records)} cached matches) ===")
+def _print_breakdown(
+    rows: list[dict], label_key: str, label_header: str, title: str
+) -> None:
+    print(f"\n{title}")
     if not rows:
         print("(no data)")
         return
 
-    header = f"{'Map':<12} {'Games':>6} {'Win%':>7} {'Avg K/D':>9}"
+    header = f"{label_header:<12} {'Games':>6} {'Win%':>7} {'Avg K/D':>9}"
     print(header)
     print("-" * len(header))
     for row in rows:
         print(
-            f"{row['map']:<12} "
+            f"{row[label_key]:<12} "
             f"{row['games']:>6} "
             f"{row['win_pct']:>6.1f}% "
             f"{row['avg_kd']:>9.2f}"
         )
+
+
+def print_by_map(records: list[dict]) -> None:
+    _print_breakdown(
+        analyze.by_map(records),
+        label_key="map",
+        label_header="Map",
+        title=f"=== By map (across {len(records)} cached matches) ===",
+    )
+
+
+def print_by_agent(records: list[dict]) -> None:
+    _print_breakdown(
+        analyze.by_agent(records),
+        label_key="agent",
+        label_header="Agent",
+        title=f"=== By agent (across {len(records)} cached matches) ===",
+    )
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -132,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print_last_n(records, 5)
     print_by_map(records)
+    print_by_agent(records)
 
     print(
         "\nTip: verify a couple of these against your tracker.gg profile or the "
