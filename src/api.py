@@ -1,0 +1,111 @@
+"""Thin HenrikDev Valorant API client with on-disk caching.
+
+Matchlist responses use a short TTL so re-running the CLI doesn't hammer the
+API. Match-detail responses are cached forever - past matches never change,
+which is what lets the local history grow beyond what the API exposes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+import requests
+
+BASE_URL = "https://api.henrikdev.xyz"
+CACHE_DIR = Path(__file__).resolve().parent.parent / "cache"
+
+ACCOUNT_TTL = 24 * 60 * 60
+MATCHLIST_TTL = 10 * 60
+MATCH_DETAIL_TTL: int | None = None
+
+
+class ApiError(RuntimeError):
+    pass
+
+
+def _slugify(path: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "_", path.strip("/"))
+    return cleaned.strip("_") or "root"
+
+
+def _cache_path(path: str) -> Path:
+    return CACHE_DIR / f"{_slugify(path)}.json"
+
+
+def _is_fresh(file: Path, ttl_seconds: int | None) -> bool:
+    if ttl_seconds is None:
+        return True
+    age = time.time() - file.stat().st_mtime
+    return age < ttl_seconds
+
+
+def _get(path: str, ttl_seconds: int | None) -> dict[str, Any]:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache_file = _cache_path(path)
+
+    if cache_file.exists() and _is_fresh(cache_file, ttl_seconds):
+        return json.loads(cache_file.read_text(encoding="utf-8"))
+
+    api_key = os.environ.get("VALORANT_API_KEY")
+    if not api_key:
+        raise ApiError(
+            "VALORANT_API_KEY is not set. Copy .env.example to .env and fill it in."
+        )
+
+    url = f"{BASE_URL}{path}"
+    try:
+        resp = requests.get(
+            url,
+            headers={"Authorization": api_key},
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        raise ApiError(f"Network error calling {path}: {exc}") from exc
+
+    if resp.status_code == 429:
+        raise ApiError(
+            "Rate limited by HenrikDev (HTTP 429). Wait a minute and try again."
+        )
+    if resp.status_code >= 400:
+        raise ApiError(
+            f"HenrikDev returned HTTP {resp.status_code} for {path}: {resp.text[:200]}"
+        )
+
+    data = resp.json()
+    cache_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return data
+
+
+def get_account(name: str, tag: str) -> dict[str, Any]:
+    """Resolve a Riot ID to account data (puuid, region, level, ...)."""
+    path = f"/valorant/v2/account/{name}/{tag}"
+    payload = _get(path, ttl_seconds=ACCOUNT_TTL)
+    return payload.get("data", payload)
+
+
+def get_matchlist(
+    region: str,
+    platform: str,
+    name: str,
+    tag: str,
+    size: int = 10,
+) -> list[dict[str, Any]]:
+    """Fetch recent matches. Returns the list under `data`."""
+    path = (
+        f"/valorant/v4/matches/{region}/{platform}/{name}/{tag}"
+        f"?size={size}"
+    )
+    payload = _get(path, ttl_seconds=MATCHLIST_TTL)
+    return payload.get("data", []) or []
+
+
+def get_match_detail(region: str, match_id: str) -> dict[str, Any]:
+    """Fetch full detail for a single match (kept around for stretch goals)."""
+    path = f"/valorant/v4/match/{region}/{match_id}"
+    payload = _get(path, ttl_seconds=MATCH_DETAIL_TTL)
+    return payload.get("data", payload)
