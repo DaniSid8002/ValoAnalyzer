@@ -1,4 +1,4 @@
-﻿r"""Valorant Performance Analyzer â€” Streamlit webapp.
+﻿r"""Valorant Performance Analyzer - Streamlit webapp.
 
 Run with:
     .\.venv\Scripts\streamlit.exe run app.py
@@ -36,7 +36,7 @@ RECENT_LOOKUPS_FILE = CACHE_DIR / "recent_lookups.json"
 # ---------- data loading ----------------------------------------------------
 
 
-@st.cache_data(show_spinner="Fetching your matchesâ€¦", ttl=600)
+@st.cache_data(show_spinner="Fetching your matches...", ttl=600)
 def load_records(
     name: str, tag: str, region: str, platform: str, total: int
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -251,7 +251,7 @@ def render_headline_metrics(df: pd.DataFrame) -> None:
 
     cols = st.columns(6)
     cols[0].metric("Games", games)
-    cols[1].metric("Wins / Losses", f"{wins}W â€“ {games - wins}L", f"{win_pct:.1f}% win")
+    cols[1].metric("Wins / Losses", f"{wins}W - {games - wins}L", f"{win_pct:.1f}% win")
     cols[2].metric("K / D", f"{kd:.2f}", f"{total_k}/{total_d}")
     cols[3].metric("Avg ACS", f"{avg_acs:.0f}")
     cols[4].metric("Avg ADR", f"{avg_adr:.0f}")
@@ -571,7 +571,7 @@ def render_killmap_tab(
         st.info("No kill events found. Play some matches to populate this view.")
         return
     if not maps_meta:
-        st.warning("Couldn't load map metadata from valorant-api.com â€” overlay unavailable.")
+        st.warning("Couldn't load map metadata from valorant-api.com - overlay unavailable.")
         return
 
     allowed_match_ids = (
@@ -660,7 +660,7 @@ def render_killmap_tab(
     fig.update_xaxes(range=[0, 1], visible=False, constrain="domain")
     fig.update_yaxes(range=[0, 1], visible=False, scaleanchor="x", scaleratio=1)
     fig.update_layout(
-        title=f"{chosen_map} â€” kill / death locations",
+        title=f"{chosen_map} - kill / death locations",
         margin=dict(t=50, b=20, l=20, r=20),
         height=620,
         plot_bgcolor="black",
@@ -734,24 +734,48 @@ def _render_empty_state() -> None:
         - `TenZ#TENZ` Â· NA / PC
         - `kr1ptiK1#NA1` Â· NA / PC
 
-        Your API key stays on the server. Players never need to log in â€” this only
+        Your API key stays on the server. Players never need to log in - this only
         uses public match data, the same kind tracker.gg surfaces.
         """
     )
 
 
+def _bootstrap_secrets() -> None:
+    """Copy Streamlit Cloud secrets into env vars so the rest of the code
+    (which reads os.environ) works identically locally and on the cloud.
+
+    Local dev with .env keeps working unchanged - we never overwrite an
+    env var that's already set.
+    """
+    keys = ("VALORANT_API_KEY", "RIOT_NAME", "RIOT_TAG", "REGION", "PLATFORM")
+    try:
+        secrets = st.secrets
+    except (FileNotFoundError, OSError):
+        return
+    for key in keys:
+        if key in os.environ:
+            continue
+        try:
+            value = secrets.get(key) if hasattr(secrets, "get") else secrets[key]
+        except (KeyError, FileNotFoundError, OSError):
+            continue
+        if value:
+            os.environ[key] = str(value)
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Valorant Performance Analyzer",
-        page_icon="ðŸŽ¯",
+        page_icon="🎯",
         layout="wide",
     )
+    _bootstrap_secrets()
     load_dotenv()
 
     if not os.environ.get("VALORANT_API_KEY"):
         st.error(
             "Missing `VALORANT_API_KEY`. Copy `.env.example` to `.env` and paste "
-            "your HenrikDev key. Riot IDs no longer need to be in `.env` â€” they "
+            "your HenrikDev key. Riot IDs no longer need to be in `.env` - they "
             "come from the sidebar form."
         )
         return

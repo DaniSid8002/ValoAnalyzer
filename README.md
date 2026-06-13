@@ -141,6 +141,37 @@ valorant-analyzer/
     └── main.py          # CLI entry point
 ```
 
+## Deploying to Streamlit Cloud
+
+Streamlit Cloud is free for public repos and gives you a shareable
+`https://your-app-name.streamlit.app` URL.
+
+1. **Push this repo to GitHub.** Make sure `.env` and `cache/` are in
+   `.gitignore` (they are). Your API key must never leave your machine in
+   the repo.
+2. Go to <https://share.streamlit.io/> and sign in with GitHub.
+3. **New app** -> point it at your repo, branch `main`, file `app.py`.
+4. Open **Advanced settings -> Secrets** and paste a real version of
+   `.streamlit/secrets.toml.example`:
+
+   ```toml
+   VALORANT_API_KEY = "HDEV-your-real-key"
+   ```
+
+   Leave `RIOT_NAME` / `RIOT_TAG` blank if you want every visitor to start on
+   the empty-state screen and look someone up; fill them in to pin a default.
+5. **Deploy.** First build takes ~2 minutes. After that, every push to `main`
+   triggers a redeploy automatically.
+
+Notes on running publicly:
+
+- Every visitor's lookups count against **your one** HenrikDev API key. The
+  10-minute matchlist cache absorbs a lot, but a popular app may hit the
+  rate limit. Upgrade the HenrikDev tier if it becomes a problem.
+- The `cache/` folder lives inside Streamlit Cloud's ephemeral container
+  and is wiped on every redeploy. Per-user disk cache still works for the
+  lifetime of one deploy.
+
 ## Possible next steps
 
 - **Pull more history with stored matches.** HenrikDev exposes a "stored matches"
