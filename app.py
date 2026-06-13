@@ -1,4 +1,4 @@
-r"""Valorant Performance Analyzer — Streamlit webapp.
+﻿r"""Valorant Performance Analyzer â€” Streamlit webapp.
 
 Run with:
     .\.venv\Scripts\streamlit.exe run app.py
@@ -34,7 +34,7 @@ MAX_RECENT_LOOKUPS = 6
 # ---------- data loading ----------------------------------------------------
 
 
-@st.cache_data(show_spinner="Fetching your matches…", ttl=600)
+@st.cache_data(show_spinner="Fetching your matchesâ€¦", ttl=600)
 def load_records(
     name: str, tag: str, region: str, platform: str, total: int
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -101,7 +101,7 @@ def _push_recent(lookup: tuple[str, str, str, str]) -> None:
 
 def _format_lookup(lookup: tuple[str, str, str, str]) -> str:
     name, tag, region, platform = lookup
-    return f"{name}#{tag} · {region.upper()}/{platform.upper()}"
+    return f"{name}#{tag} Â· {region.upper()}/{platform.upper()}"
 
 
 def render_player_section(env_defaults: dict) -> tuple[str, str, str, str] | None:
@@ -125,7 +125,7 @@ def render_player_section(env_defaults: dict) -> tuple[str, str, str, str] | Non
         platform_idx = PLATFORMS.index(form_defaults[3]) if form_defaults[3] in PLATFORMS else 0
         region_in = col_r.selectbox("Region", REGIONS, index=region_idx)
         platform_in = col_p.selectbox("Platform", PLATFORMS, index=platform_idx)
-        submitted = st.form_submit_button("Look up", use_container_width=True, type="primary")
+        submitted = st.form_submit_button("Look up", width='stretch', type="primary")
 
     if submitted:
         name_clean = name_in.strip()
@@ -145,7 +145,7 @@ def render_player_section(env_defaults: dict) -> tuple[str, str, str, str] | Non
             if st.sidebar.button(
                 _format_lookup(lookup),
                 key=f"recent_{lookup}",
-                use_container_width=True,
+                width='stretch',
             ):
                 st.session_state["active_lookup"] = lookup
                 _push_recent(lookup)
@@ -155,7 +155,7 @@ def render_player_section(env_defaults: dict) -> tuple[str, str, str, str] | Non
     if active:
         st.sidebar.divider()
         st.sidebar.caption(f"Showing **{_format_lookup(active)}**")
-        if st.sidebar.button("Refresh data", use_container_width=True):
+        if st.sidebar.button("Refresh data", width='stretch'):
             clear_caches_for(active)
             st.rerun()
 
@@ -215,7 +215,7 @@ def render_headline_metrics(df: pd.DataFrame) -> None:
 
     cols = st.columns(6)
     cols[0].metric("Games", games)
-    cols[1].metric("Wins / Losses", f"{wins}W – {games - wins}L", f"{win_pct:.1f}% win")
+    cols[1].metric("Wins / Losses", f"{wins}W â€“ {games - wins}L", f"{win_pct:.1f}% win")
     cols[2].metric("K / D", f"{kd:.2f}", f"{total_k}/{total_d}")
     cols[3].metric("Avg ACS", f"{avg_acs:.0f}")
     cols[4].metric("Avg ADR", f"{avg_adr:.0f}")
@@ -305,7 +305,7 @@ def render_breakdown_tab(df: pd.DataFrame, group_col: str, label: str) -> None:
                 title=f"Win % by {label.lower()}",
                 yaxis_title="Win %", y_suffix="%", reference_y=50,
             ),
-            use_container_width=True,
+            width='stretch',
         )
     with col2:
         st.plotly_chart(
@@ -314,7 +314,7 @@ def render_breakdown_tab(df: pd.DataFrame, group_col: str, label: str) -> None:
                 title=f"K/D by {label.lower()}",
                 yaxis_title="K/D", reference_y=1.0,
             ),
-            use_container_width=True,
+            width='stretch',
         )
 
     view = agg.rename(columns={
@@ -331,7 +331,7 @@ def render_breakdown_tab(df: pd.DataFrame, group_col: str, label: str) -> None:
             "Win %": "{:.1f}%", "K/D": "{:.2f}", "KDA": "{:.2f}",
             "Avg ACS": "{:.0f}", "Avg ADR": "{:.0f}", "HS %": "{:.1f}%",
         }).background_gradient(subset=["Win %"], cmap="RdYlGn", vmin=0, vmax=100),
-        hide_index=True, use_container_width=True,
+        hide_index=True, width='stretch',
     )
 
 
@@ -384,7 +384,7 @@ def render_trends_tab(df: pd.DataFrame) -> None:
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
             margin=dict(t=70, b=40, l=20, r=20), height=380,
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width='stretch')
 
     with col2:
         fig = go.Figure()
@@ -409,7 +409,7 @@ def render_trends_tab(df: pd.DataFrame) -> None:
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
             margin=dict(t=70, b=40, l=20, r=20), height=380,
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width='stretch')
 
     streaks = _compute_streaks(chrono["won"].tolist())
     cur_streak, longest_win, longest_loss = streaks
@@ -491,7 +491,7 @@ def render_when_tab(df: pd.DataFrame) -> None:
             xaxis=dict(dtick=2),
             margin=dict(t=50, b=40, l=20, r=20), height=380,
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width='stretch')
 
     with col2:
         fig = go.Figure(
@@ -512,7 +512,7 @@ def render_when_tab(df: pd.DataFrame) -> None:
             xaxis=dict(dtick=2),
             margin=dict(t=50, b=40, l=20, r=20), height=380,
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width='stretch')
 
     st.caption(
         "Empty cells = no games played at that hour. With more matches the pattern sharpens."
@@ -535,7 +535,7 @@ def render_killmap_tab(
         st.info("No kill events found. Play some matches to populate this view.")
         return
     if not maps_meta:
-        st.warning("Couldn't load map metadata from valorant-api.com — overlay unavailable.")
+        st.warning("Couldn't load map metadata from valorant-api.com â€” overlay unavailable.")
         return
 
     allowed_match_ids = (
@@ -624,7 +624,7 @@ def render_killmap_tab(
     fig.update_xaxes(range=[0, 1], visible=False, constrain="domain")
     fig.update_yaxes(range=[0, 1], visible=False, scaleanchor="x", scaleratio=1)
     fig.update_layout(
-        title=f"{chosen_map} — kill / death locations",
+        title=f"{chosen_map} â€” kill / death locations",
         margin=dict(t=50, b=20, l=20, r=20),
         height=620,
         plot_bgcolor="black",
@@ -632,7 +632,7 @@ def render_killmap_tab(
     )
 
     with col_a:
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width='stretch')
 
     kills_n = int((df_map["kind"] == "kill").sum())
     deaths_n = int((df_map["kind"] == "death").sum())
@@ -668,7 +668,7 @@ def render_recent_matches(df: pd.DataFrame) -> None:
     view = view[display_cols].rename(columns={
         "map": "Map", "agent": "Agent", "mode": "Mode", "first_bloods": "FB",
     })
-    st.dataframe(view, hide_index=True, use_container_width=True)
+    st.dataframe(view, hide_index=True, width='stretch')
 
 
 # ---------- main ------------------------------------------------------------
@@ -695,10 +695,10 @@ def _render_empty_state() -> None:
         **Enter a Riot ID in the sidebar to begin.**
 
         Examples to try:
-        - `TenZ#TENZ` · NA / PC
-        - `kr1ptiK1#NA1` · NA / PC
+        - `TenZ#TENZ` Â· NA / PC
+        - `kr1ptiK1#NA1` Â· NA / PC
 
-        Your API key stays on the server. Players never need to log in — this only
+        Your API key stays on the server. Players never need to log in â€” this only
         uses public match data, the same kind tracker.gg surfaces.
         """
     )
@@ -707,7 +707,7 @@ def _render_empty_state() -> None:
 def main() -> None:
     st.set_page_config(
         page_title="Valorant Performance Analyzer",
-        page_icon="🎯",
+        page_icon="ðŸŽ¯",
         layout="wide",
     )
     load_dotenv()
@@ -715,7 +715,7 @@ def main() -> None:
     if not os.environ.get("VALORANT_API_KEY"):
         st.error(
             "Missing `VALORANT_API_KEY`. Copy `.env.example` to `.env` and paste "
-            "your HenrikDev key. Riot IDs no longer need to be in `.env` — they "
+            "your HenrikDev key. Riot IDs no longer need to be in `.env` â€” they "
             "come from the sidebar form."
         )
         return
@@ -741,7 +741,7 @@ def main() -> None:
     name, tag, region, platform = active
 
     st.title("Valorant Performance Analyzer")
-    st.caption(f"`{name}#{tag}` · {region.upper()} / {platform.upper()}")
+    st.caption(f"`{name}#{tag}` Â· {region.upper()} / {platform.upper()}")
 
     try:
         df, events_df = load_records(name, tag, region, platform, DEFAULT_MATCHES)
@@ -794,7 +794,7 @@ def main() -> None:
         render_killmap_tab(events_df, filtered, maps_meta)
 
     st.caption(
-        f"Loaded {len(df)} matches total · {len(filtered)} after filters · "
+        f"Loaded {len(df)} matches total Â· {len(filtered)} after filters Â· "
         f"Last refresh: {datetime.now().strftime('%H:%M:%S')}"
     )
 
