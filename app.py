@@ -8,6 +8,7 @@ Reuses the existing api + analyze modules; this file is just the UI layer.
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ PLATFORMS = ["pc", "console"]
 PLACEHOLDER_NAMES = {"yourname", "yourriotname", "your_name", ""}
 PLACEHOLDER_TAGS = {"na1", "your_tag", ""}
 MAX_RECENT_LOOKUPS = 6
+RECENT_LOOKUPS_FILE = CACHE_DIR / "recent_lookups.json"
 
 
 # ---------- data loading ----------------------------------------------------
@@ -92,11 +94,44 @@ def _is_placeholder(name: str, tag: str) -> bool:
     return name.strip().lower() in PLACEHOLDER_NAMES or tag.strip().lower() in PLACEHOLDER_TAGS
 
 
+def _load_recent_from_disk() -> list[tuple[str, str, str, str]]:
+    if not RECENT_LOOKUPS_FILE.exists():
+        return []
+    try:
+        raw = json.loads(RECENT_LOOKUPS_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    out: list[tuple[str, str, str, str]] = []
+    for item in raw[:MAX_RECENT_LOOKUPS]:
+        if isinstance(item, list) and len(item) == 4 and all(isinstance(x, str) for x in item):
+            out.append(tuple(item))  # type: ignore[arg-type]
+    return out
+
+
+def _save_recent_to_disk(recent: list[tuple[str, str, str, str]]) -> None:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        RECENT_LOOKUPS_FILE.write_text(
+            json.dumps([list(x) for x in recent], indent=2), encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
+def _ensure_recent_loaded() -> None:
+    """Hydrate recent_lookups from disk once per session."""
+    if "recent_lookups" not in st.session_state:
+        st.session_state["recent_lookups"] = _load_recent_from_disk()
+
+
 def _push_recent(lookup: tuple[str, str, str, str]) -> None:
-    recent = st.session_state.setdefault("recent_lookups", [])
+    _ensure_recent_loaded()
+    recent = st.session_state["recent_lookups"]
     recent = [x for x in recent if x != lookup]
     recent.insert(0, lookup)
-    st.session_state["recent_lookups"] = recent[:MAX_RECENT_LOOKUPS]
+    recent = recent[:MAX_RECENT_LOOKUPS]
+    st.session_state["recent_lookups"] = recent
+    _save_recent_to_disk(recent)
 
 
 def _format_lookup(lookup: tuple[str, str, str, str]) -> str:
@@ -109,6 +144,7 @@ def render_player_section(env_defaults: dict) -> tuple[str, str, str, str] | Non
 
     Returns the active lookup, or None if nothing has been chosen yet.
     """
+    _ensure_recent_loaded()
     st.sidebar.title("Player")
 
     active = st.session_state.get("active_lookup")
