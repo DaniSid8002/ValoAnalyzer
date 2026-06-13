@@ -24,6 +24,11 @@ from src import api, analyze
 COMPETITIVE_QUEUE_ID = "competitive"
 DEFAULT_MATCHES = 30
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
+REGIONS = ["na", "eu", "ap", "kr", "latam", "br"]
+PLATFORMS = ["pc", "console"]
+PLACEHOLDER_NAMES = {"yourname", "yourriotname", "your_name", ""}
+PLACEHOLDER_TAGS = {"na1", "your_tag", ""}
+MAX_RECENT_LOOKUPS = 6
 
 
 # ---------- data loading ----------------------------------------------------
@@ -64,10 +69,16 @@ def load_map_metadata() -> dict:
         return {}
 
 
-def clear_caches() -> None:
-    """Wipe the in-memory Streamlit cache AND the on-disk matchlist files."""
+def clear_caches_for(lookup: tuple[str, str, str, str]) -> None:
+    """Wipe matchlist cache for one specific player only.
+
+    Streamlit's @cache_data doesn't expose per-arg invalidation, so we clear
+    the whole in-memory cache here; the per-player precision is on disk.
+    """
     load_records.clear()
-    for f in CACHE_DIR.glob("valorant_v4_matches_*.json"):
+    name, tag, region, platform = lookup
+    pattern = f"valorant_v4_matches_{region}_{platform}_{name}_{tag}_*.json"
+    for f in CACHE_DIR.glob(pattern):
         try:
             f.unlink()
         except OSError:
@@ -77,18 +88,87 @@ def clear_caches() -> None:
 # ---------- UI --------------------------------------------------------------
 
 
-def render_sidebar(df: pd.DataFrame, defaults: dict) -> dict:
-    st.sidebar.title("Filters")
-    st.sidebar.caption(f"**{defaults['name']}#{defaults['tag']}** · {defaults['region'].upper()}/{defaults['platform'].upper()}")
+def _is_placeholder(name: str, tag: str) -> bool:
+    return name.strip().lower() in PLACEHOLDER_NAMES or tag.strip().lower() in PLACEHOLDER_TAGS
 
-    if st.sidebar.button("Refresh data", use_container_width=True):
-        clear_caches()
-        st.rerun()
 
+def _push_recent(lookup: tuple[str, str, str, str]) -> None:
+    recent = st.session_state.setdefault("recent_lookups", [])
+    recent = [x for x in recent if x != lookup]
+    recent.insert(0, lookup)
+    st.session_state["recent_lookups"] = recent[:MAX_RECENT_LOOKUPS]
+
+
+def _format_lookup(lookup: tuple[str, str, str, str]) -> str:
+    name, tag, region, platform = lookup
+    return f"{name}#{tag} · {region.upper()}/{platform.upper()}"
+
+
+def render_player_section(env_defaults: dict) -> tuple[str, str, str, str] | None:
+    """Render the lookup form and recent-searches list.
+
+    Returns the active lookup, or None if nothing has been chosen yet.
+    """
+    st.sidebar.title("Player")
+
+    active = st.session_state.get("active_lookup")
+    form_defaults = active or (
+        env_defaults["name"], env_defaults["tag"],
+        env_defaults["region"], env_defaults["platform"],
+    )
+
+    with st.sidebar.form("lookup_form", clear_on_submit=False):
+        name_in = st.text_input("Riot Name", value=form_defaults[0], placeholder="e.g. TenZ")
+        tag_in = st.text_input("Riot Tag", value=form_defaults[1], placeholder="e.g. TENZ")
+        col_r, col_p = st.columns(2)
+        region_idx = REGIONS.index(form_defaults[2]) if form_defaults[2] in REGIONS else 0
+        platform_idx = PLATFORMS.index(form_defaults[3]) if form_defaults[3] in PLATFORMS else 0
+        region_in = col_r.selectbox("Region", REGIONS, index=region_idx)
+        platform_in = col_p.selectbox("Platform", PLATFORMS, index=platform_idx)
+        submitted = st.form_submit_button("Look up", use_container_width=True, type="primary")
+
+    if submitted:
+        name_clean = name_in.strip()
+        tag_clean = tag_in.strip().lstrip("#")
+        if not name_clean or not tag_clean:
+            st.sidebar.error("Please enter both a name and a tag.")
+        else:
+            new_lookup = (name_clean, tag_clean, region_in, platform_in)
+            st.session_state["active_lookup"] = new_lookup
+            _push_recent(new_lookup)
+            st.rerun()
+
+    recent = st.session_state.get("recent_lookups", [])
+    if recent:
+        st.sidebar.caption("Recent")
+        for lookup in recent:
+            if st.sidebar.button(
+                _format_lookup(lookup),
+                key=f"recent_{lookup}",
+                use_container_width=True,
+            ):
+                st.session_state["active_lookup"] = lookup
+                _push_recent(lookup)
+                st.rerun()
+
+    active = st.session_state.get("active_lookup")
+    if active:
+        st.sidebar.divider()
+        st.sidebar.caption(f"Showing **{_format_lookup(active)}**")
+        if st.sidebar.button("Refresh data", use_container_width=True):
+            clear_caches_for(active)
+            st.rerun()
+
+    return active
+
+
+def render_filters_section(df: pd.DataFrame) -> dict:
     st.sidebar.divider()
+    st.sidebar.title("Filters")
 
     competitive_only = st.sidebar.toggle(
-        "Competitive only", value=True, help="Filter out Deathmatch, TDM, Custom, etc."
+        "Competitive only", value=True,
+        help="Filter out Deathmatch, TDM, Custom, etc.",
     )
 
     maps = sorted(df["map"].dropna().unique()) if not df.empty else []
@@ -594,6 +674,36 @@ def render_recent_matches(df: pd.DataFrame) -> None:
 # ---------- main ------------------------------------------------------------
 
 
+def _seed_active_lookup_from_env(env_defaults: dict) -> None:
+    """If env has a real (non-placeholder) Riot ID, auto-load it on first visit."""
+    if "active_lookup" in st.session_state:
+        return
+    name, tag = env_defaults["name"], env_defaults["tag"]
+    if name and tag and not _is_placeholder(name, tag):
+        lookup = (name, tag, env_defaults["region"], env_defaults["platform"])
+        st.session_state["active_lookup"] = lookup
+        _push_recent(lookup)
+
+
+def _render_empty_state() -> None:
+    st.title("Valorant Performance Analyzer")
+    st.markdown(
+        """
+        Look up any Valorant player's recent matches and see win rate, K/D, agent
+        and map breakdowns, trends over time, and kill/death locations on each map.
+
+        **Enter a Riot ID in the sidebar to begin.**
+
+        Examples to try:
+        - `TenZ#TENZ` · NA / PC
+        - `kr1ptiK1#NA1` · NA / PC
+
+        Your API key stays on the server. Players never need to log in — this only
+        uses public match data, the same kind tracker.gg surfaces.
+        """
+    )
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Valorant Performance Analyzer",
@@ -602,17 +712,33 @@ def main() -> None:
     )
     load_dotenv()
 
-    name = os.environ.get("RIOT_NAME", "").strip()
-    tag = os.environ.get("RIOT_TAG", "").strip()
-    region = os.environ.get("REGION", "na").strip().lower()
-    platform = os.environ.get("PLATFORM", "pc").strip().lower()
-
-    if not (name and tag and os.environ.get("VALORANT_API_KEY")):
+    if not os.environ.get("VALORANT_API_KEY"):
         st.error(
-            "Missing config. Copy `.env.example` to `.env` and fill in "
-            "`VALORANT_API_KEY`, `RIOT_NAME`, `RIOT_TAG`, `REGION`, `PLATFORM`."
+            "Missing `VALORANT_API_KEY`. Copy `.env.example` to `.env` and paste "
+            "your HenrikDev key. Riot IDs no longer need to be in `.env` — they "
+            "come from the sidebar form."
         )
         return
+
+    env_defaults = {
+        "name": os.environ.get("RIOT_NAME", "").strip(),
+        "tag": os.environ.get("RIOT_TAG", "").strip().lstrip("#"),
+        "region": os.environ.get("REGION", "na").strip().lower(),
+        "platform": os.environ.get("PLATFORM", "pc").strip().lower(),
+    }
+    if env_defaults["region"] not in REGIONS:
+        env_defaults["region"] = "na"
+    if env_defaults["platform"] not in PLATFORMS:
+        env_defaults["platform"] = "pc"
+
+    _seed_active_lookup_from_env(env_defaults)
+    active = render_player_section(env_defaults)
+
+    if not active:
+        _render_empty_state()
+        return
+
+    name, tag, region, platform = active
 
     st.title("Valorant Performance Analyzer")
     st.caption(f"`{name}#{tag}` · {region.upper()} / {platform.upper()}")
@@ -620,15 +746,26 @@ def main() -> None:
     try:
         df, events_df = load_records(name, tag, region, platform, DEFAULT_MATCHES)
     except api.ApiError as exc:
-        st.error(f"HenrikDev API error: {exc}")
+        msg = str(exc)
+        if "404" in msg:
+            st.error(
+                f"Couldn't find **{name}#{tag}** on {region.upper()}/{platform.upper()}. "
+                "Double-check the spelling, region, and platform, then try again."
+            )
+        elif "429" in msg:
+            st.warning(
+                "Rate limited by HenrikDev. Wait about a minute, then click "
+                "**Refresh data** in the sidebar."
+            )
+        else:
+            st.error(f"HenrikDev API error: {exc}")
         return
     except Exception as exc:  # noqa: BLE001
         st.exception(exc)
         return
 
     maps_meta = load_map_metadata()
-
-    filters = render_sidebar(df, {"name": name, "tag": tag, "region": region, "platform": platform})
+    filters = render_filters_section(df)
     filtered = apply_filters(df, filters)
 
     render_headline_metrics(filtered)

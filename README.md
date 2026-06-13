@@ -22,6 +22,11 @@ Sign up for a HenrikDev key (the community Valorant API) and look for an
 
 The key goes in the `Authorization` header on every request. **Never commit it.**
 
+The API key authorizes **your app** to call HenrikDev — it is not tied to any
+player's Valorant account. With one key you can look up any Riot ID in the
+world (the data is public, same as tracker.gg). Players never need their own
+key and never log in.
+
 ## 2. Setup
 
 ```powershell
@@ -52,7 +57,15 @@ Open `.env` and fill in:
 .\.venv\Scripts\streamlit.exe run app.py
 ```
 
-A browser tab opens to <http://localhost:8501> with:
+A browser tab opens to <http://localhost:8501>. **Type any Riot ID into the
+sidebar form** (Name + Tag + Region + Platform) and click **Look up**. The
+app pulls public match data — no Valorant login required.
+
+If you put your own `RIOT_NAME` / `RIOT_TAG` in `.env`, the form is
+pre-filled and your account auto-loads on first visit. Otherwise the app
+starts with a hello screen waiting for you to look someone up.
+
+What you get for any player:
 
 - **Headline metrics:** games, win %, K/D, avg ACS, avg ADR, headshot %, first bloods
 - **Overview tab:** filterable recent matches table
@@ -60,9 +73,11 @@ A browser tab opens to <http://localhost:8501> with:
 - **Agents tab:** same breakdown per agent, plus a per-role view (Duelist / Sentinel / Initiator / Controller)
 - **Trends tab:** rolling and cumulative win % over time, K/D timeline colored by W/L, current and longest streaks
 - **When You Play tab:** two day×hour heatmaps — one showing volume, one showing win %
-- **Kill Map tab:** kills (green) and deaths (red) plotted over the actual minimap of any map you've played
+- **Kill Map tab:** kills (green) and deaths (red) plotted over the actual minimap of any map they've played
 
-Sidebar has a **Refresh data** button (clears cache and re-fetches) and filters for mode / map / agent.
+Sidebar also has a **Recent searches** list (click to revisit) and a
+**Refresh data** button (clears cache and re-fetches for the active player).
+Filters for mode / map / agent live below.
 
 ### CLI (terminal)
 
